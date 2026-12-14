@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sitz-Test">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Sitz-Test</title>
+<style>
+:root{--bg:#141019;--card:#211a2b;--ink:#f1ecf6;--mute:#a99cb8;--ok:#5fd39a;--bad:#ff6b7a;--acc:#b79cff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,sans-serif;
+ padding:calc(env(safe-area-inset-top) + 20px) 18px calc(env(safe-area-inset-bottom) + 24px)}
+main{max-width:520px;margin:auto;display:grid;gap:14px}
+h1{font-size:30px;line-height:1.1;margin:0}
+p{margin:0;color:var(--mute)}
+section{background:var(--card);border-radius:18px;padding:16px;display:grid;gap:10px}
+h2{font-size:15px;margin:0;color:var(--mute);font-weight:600}
+button{font:inherit;font-weight:600;min-height:48px;border:0;border-radius:14px;padding:0 16px;background:#3a2f4a;color:var(--ink)}
+button.go{background:var(--acc);color:#1b1224}
+.imp{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:14px;background:#3a2f4a;font-weight:600;text-align:center;padding:0 12px}
+button:disabled{opacity:.4}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1}
+.big{font-size:52px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+.st{font-size:15px}
+#res{font-weight:700;font-size:19px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+ol{margin:0;padding-left:20px;color:var(--mute);font-size:15px}
+#log{font:13px/1.45 ui-monospace,monospace;color:var(--mute);max-height:220px;overflow:auto;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+ <h1>Sitz-Test</h1>
+ <p>Prüft, ob gespeichertes Audio bei gesperrtem iPhone bis zum Ende läuft. Beispieltöne: ein Ton jede Minute, ein zweiter Ton alle 5 Minuten.</p>
+
+ <section>
+  <h2>So testest du</h2>
+  <ol>
+   <li>Seite in Safari öffnen, Teilen, „Zum Home-Bildschirm“.</li>
+   <li>Die App vom Homescreen starten.</li>
+   <li>Audio laden, dann Flugmodus an (prüft offline).</li>
+   <li>Start drücken, Handy sperren, liegen lassen.</li>
+   <li>Nach dem Ende entsperren und Ergebnis lesen.</li>
+  </ol>
+ </section>
+
+ <section>
+  <h2>1. Audio aufs Gerät laden</h2>
+  <div class="row">
+   <button id="dl180">3 min laden</button>
+   <button id="dl3600">60 min laden</button>
+  </div>
+  <label class="imp" for="file">Eigene Datei importieren (z. B. Goenka-MP3)</label>
+  <input type="file" id="file" accept="audio/*,.mp3,.m4a" hidden>
+  <div class="st" id="cache">Prüfe Speicher …</div>
+ </section>
+
+ <section>
+  <h2>2. Sitzung</h2>
+  <div class="big" id="clock">00:00</div>
+  <div class="st" id="audioPos">Audio: –</div>
+  <div class="row">
+   <button class="go" id="s180">Start 3 min</button>
+   <button class="go" id="s3600">Start 60 min</button>
+  </div>
+  <button class="go" id="sown" disabled>Start eigene Datei</button>
+  <button id="stop" disabled>Stopp</button>
+  <div id="res"></div>
+ </section>
+
+ <section>
+  <h2>Protokoll</h2>
+  <div id="log"></div>
+  <div class="row"><button id="copy">Protokoll kopieren</button><button id="clr">Leeren</button></div>
+ </section>
+ <p id="mode"></p>
+</main>
+<script>
+{
+const C='audio-v1', $=id=>document.getElementById(id);
+const fmt=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+':':'')+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')};
+const now=()=>new Date().toLocaleTimeString('de-DE');
+const L=JSON.parse(localStorage.log||'[]');
+const log=t=>{L.push(now()+'  '+t);localStorage.log=JSON.stringify(L.slice(-200));$('log').textContent=L.join('\n');$('log').scrollTop=1e9};
+$('log').textContent=L.join('\n');
+$('mode').textContent=(navigator.standalone||matchMedia('(display-mode: standalone)').matches)?'Läuft als Homescreen-App.':'Läuft im Browser-Tab, nicht als Homescreen-App.';
+
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e=>log('SW-Fehler: '+e.message));
+
+const url=d=>d==='own'?'audio/eigene':'audio/test-'+d+'.mp3';
+async function cached(d){try{const c=await caches.open(C);return !!(await c.match(url(d)))}catch(e){return false}}
+async function showCache(){const a=await cached(180),b=await cached(3600),o=await cached('own');$('sown').disabled=!o;$('cache').textContent='Gespeichert: 3 min '+(a?'ja':'nein')+', 60 min '+(b?'ja':'nein')+', eigene '+(o?(localStorage.ownName||'ja'):'nein')}
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ try{const c=await caches.open(C);await c.put(url('own'),new Response(f,{headers:{'Content-Type':f.type||'audio/mpeg'}}));localStorage.ownName=f.name;log('Importiert: '+f.name+' ('+(f.size/1e6).toFixed(1)+' MB)')}catch(err){log('Import fehlgeschlagen: '+err.message)}
+ e.target.value='';showCache()};
+async function dl(d){
+ const btn=$('dl'+d);btn.disabled=true;
+ try{
+  const r=await fetch(url(d),{cache:'reload'});if(!r.ok)throw Error('HTTP '+r.status);
+  const total=+r.headers.get('Content-Length')||0,rd=r.body.getReader(),parts=[];let got=0;
+  for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;$('cache').textContent='Lade … '+(got/1e6).toFixed(1)+(total?' / '+(total/1e6).toFixed(1):'')+' MB'}
+  const c=await caches.open(C);await c.put(url(d),new Response(new Blob(parts,{type:'audio/mpeg'}),{headers:{'Content-Type':'audio/mpeg'}}));
+  log('Gespeichert: '+d/60+' min');
+ }catch(e){log('Laden fehlgeschlagen: '+e.message)}
+ btn.disabled=false;showCache();
+}
+$('dl180').onclick=()=>dl(180);$('dl3600').onclick=()=>dl(3600);
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+showCache();
+
+const audio=new Audio();audio.preload='auto';
+let S=JSON.parse(localStorage.sess||'null'),tick=null,blobUrl=null;
+
+function render(){
+ if(!S){$('clock').textContent='00:00';return}
+ const wall=((S.end||Date.now())-S.start)/1000;
+ $('clock').textContent=fmt(wall);
+ $('audioPos').textContent='Audio: '+fmt(S.end?S.audioEnd:audio.currentTime)+' von '+fmt(S.dur)+(audio.paused&&!S.end?' (pausiert)':'');
+}
+function verdict(){
+ const wall=(S.end-S.start)/1000, played=S.audioEnd, gap=wall-played;
+ const ok=S.ended&&Math.abs(gap)<20;
+ $('res').className=ok?'ok':'bad';
+ $('res').textContent=ok?'Bestanden: Audio lief bei gesperrtem Handy bis zum Ende.'
+  :S.ended?'Nicht bestanden: Audio war ca. '+fmt(gap)+' pausiert.'
+  :'Abgebrochen nach '+fmt(played)+' Audio bei '+fmt(wall)+' Wanduhr.';
+ log('Ergebnis: '+$('res').textContent);
+}
+async function start(d){
+ let src;
+ try{const c=await caches.open(C),r=await c.match(url(d));if(!r){log('Nicht gespeichert, spiele aus dem Netz');src=url(d)}else{if(blobUrl)URL.revokeObjectURL(blobUrl);blobUrl=URL.createObjectURL(await r.blob());src=blobUrl}}catch(e){src=url(d)}
+ audio.src=src;
+ try{await audio.play()}catch(e){log('Abspielen abgelehnt: '+e.message);return}
+ const dur=d==='own'?(isFinite(audio.duration)&&audio.duration?audio.duration:await new Promise(r=>audio.addEventListener('loadedmetadata',()=>r(audio.duration),{once:true}))):d;
+ S={start:Date.now(),dur,end:null,ended:false};localStorage.sess=JSON.stringify(S);
+ if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:d==='own'?(localStorage.ownName||'Eigene Datei'):'Sitz-Test '+d/60+' min',artist:'Morgen-App'});
+ log('Start '+(d==='own'?'eigene Datei, '+fmt(dur):d/60+' min'));$('res').textContent='';$('stop').disabled=false;
+ clearInterval(tick);tick=setInterval(render,500);render();
+}
+function finish(ended){
+ if(!S||S.end)return;
+ S.end=Date.now();S.ended=ended;S.audioEnd=ended?S.dur:audio.currentTime;localStorage.sess=JSON.stringify(S);
+ audio.pause();clearInterval(tick);$('stop').disabled=true;render();verdict();
+}
+$('s180').onclick=()=>start(180);$('sown').onclick=()=>start('own');$('s3600').onclick=()=>start(3600);
+$('stop').onclick=()=>{log('Stopp gedrückt');finish(false)};
+audio.onended=()=>{log('Audio zu Ende');finish(true)};
+audio.onpause=()=>{if(S&&!S.end)log('Audio pausiert bei '+fmt(audio.currentTime))};
+audio.onplaying=()=>log('Audio spielt ab '+fmt(audio.currentTime));
+audio.onerror=()=>log('Audio-Fehler');
+document.addEventListener('visibilitychange',()=>{log(document.hidden?'Bildschirm weg / gesperrt':'Zurück, Audio bei '+fmt(audio.currentTime));render()});
+
+if(S&&!S.end){log('App wurde neu geladen, Sitzung lief noch. Audio wurde beendet.');S.end=Date.now();S.ended=false;S.audioEnd=0;localStorage.sess=JSON.stringify(S);render();$('res').className='bad';$('res').textContent='Nicht bestanden: iOS hat die App im Hintergrund beendet.'}
+else if(S){render();}
+
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(L.join('\n'));$('copy').textContent='Kopiert'}catch(e){$('copy').textContent='Ging nicht'}};
+$('clr').onclick=()=>{L.length=0;localStorage.log='[]';$('log').textContent=''};
+}
+</script>
+</body>
+</html>
